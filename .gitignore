@@ -1,0 +1,23 @@
+# Python / build output
+__pycache__/
+*.pyc
+.venv/
+.build-venv/
+build/
+dist/
+*.spec
+
+# Never commit login data or local settings
+*.session
+*.session-journal
+config.json
+*.log
+.kartdrop/
+.tgdrop/
+
+# OS clutter
+.DS_Store
+Thumbs.db
+
+# generated at build time from icon.png
+icon.ico

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>kart drop</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">⇄</span>
+      <span>kart&nbsp;drop</span>
+    </div>
+    <div id="status-badge" class="badge badge-muted">Đang kiểm tra…</div>
+  </header>
+
+  <main class="wrap">
+
+    <!-- ============ SETUP (nhập api_id / api_hash) ============ -->
+    <section id="view-setup" class="view hidden">
+      <h1>Kết nối Telegram</h1>
+      <p class="lead">App dùng chính tài khoản Telegram của bạn để gửi/nhận file (tối đa ~2&nbsp;GB).
+        Cần một lần lấy <b>api_id</b> và <b>api_hash</b> — hoàn toàn miễn phí.</p>
+
+      <ol class="steps">
+        <li>Mở <a href="https://my.telegram.org/auth" target="_blank" rel="noopener">my.telegram.org</a> → đăng nhập bằng số điện thoại.</li>
+        <li>Vào <b>API development tools</b>, tạo một app (điền tên bất kỳ, ví dụ “kartdrop”).</li>
+        <li>Copy <b>App api_id</b> và <b>App api_hash</b> dán vào đây.</li>
+      </ol>
+
+      <div class="card">
+        <label>api_id
+          <input id="api_id" type="text" inputmode="numeric" placeholder="ví dụ 1234567" autocomplete="off" />
+        </label>
+        <label>api_hash
+          <input id="api_hash" type="text" placeholder="chuỗi ký tự dài" autocomplete="off" />
+        </label>
+        <button id="btn-save-config" class="primary">Lưu & tiếp tục</button>
+        <div class="form-error" id="setup-error"></div>
+      </div>
+      <p class="hint">Hai mã này được lưu <b>chỉ trên máy này</b> (trong thư mục <code>~/.kartdrop</code>), không gửi đi đâu khác.</p>
+    </section>
+
+    <!-- ============ LOGIN (số điện thoại / mã / mật khẩu) ============ -->
+    <section id="view-login" class="view hidden">
+      <h1>Đăng nhập</h1>
+
+      <div class="card" id="step-phone">
+        <label>Số điện thoại (kèm mã quốc gia)
+          <input id="phone" type="tel" placeholder="+84912345678" autocomplete="off" />
+        </label>
+        <button id="btn-send-code" class="primary">Gửi mã xác thực</button>
+        <div class="form-error" id="phone-error"></div>
+      </div>
+
+      <div class="card hidden" id="step-code">
+        <p class="lead">Telegram vừa gửi một mã tới ứng dụng Telegram của bạn. Nhập mã đó:</p>
+        <label>Mã xác thực
+          <input id="code" type="text" inputmode="numeric" placeholder="12345" autocomplete="off" />
+        </label>
+        <button id="btn-sign-in" class="primary">Đăng nhập</button>
+        <button id="btn-resend" class="link">Gửi lại mã</button>
+        <div class="form-error" id="code-error"></div>
+      </div>
+
+      <div class="card hidden" id="step-password">
+        <p class="lead">Tài khoản của bạn bật bảo mật 2 bước. Nhập mật khẩu:</p>
+        <label>Mật khẩu 2 bước
+          <input id="password" type="password" placeholder="••••••••" autocomplete="off" />
+        </label>
+        <button id="btn-password" class="primary">Xác nhận</button>
+        <div class="form-error" id="password-error"></div>
+      </div>
+
+      <p class="hint">Mã và mật khẩu bạn tự nhập; app chỉ dùng để đăng nhập tài khoản của bạn và lưu phiên <b>trên máy này</b>.</p>
+    </section>
+
+    <!-- ============ MAIN ============ -->
+    <section id="view-main" class="view hidden">
+
+      <div id="dropzone" class="dropzone">
+        <div class="dz-inner">
+          <div class="dz-icon">⬆</div>
+          <div class="dz-title">Kéo thả file vào đây</div>
+          <div class="dz-sub">hoặc dán ảnh chụp màn hình (<kbd id="paste-key">Ctrl</kbd>+<kbd>V</kbd>) · hoặc
+            <button id="btn-pick" class="link">chọn file</button>
+          </div>
+          <input id="file-input" type="file" multiple hidden />
+        </div>
+      </div>
+
+      <div id="transfers"></div>
+
+      <div class="list-head">
+        <h2>File trong Saved Messages</h2>
+        <button id="btn-refresh" class="ghost" title="Làm mới">↻</button>
+      </div>
+      <div id="files" class="files">
+        <div class="empty" id="files-empty">Chưa có file nào. Thả một file lên trên để bắt đầu.</div>
+      </div>
+
+      <footer class="footer">
+        <div class="foot-row">
+          <span class="foot-label">Tải về:</span>
+          <code id="dl-dir" title="Thư mục tải về"></code>
+          <button id="btn-change-dir" class="link">đổi</button>
+          <button id="btn-open-dir" class="link">mở thư mục</button>
+        </div>
+        <div class="foot-row">
+          <span class="foot-label">Giao diện:</span>
+          <div class="seg" id="theme-seg" role="radiogroup" aria-label="Giao diện">
+            <button role="radio" data-theme="auto">Tự động</button>
+            <button role="radio" data-theme="light">Sáng</button>
+            <button role="radio" data-theme="dark">Tối</button>
+          </div>
+        </div>
+        <div class="foot-row hidden" id="autostart-row">
+          <label class="check"><input type="checkbox" id="autostart" /> Tự mở khi bật máy</label>
+        </div>
+        <div class="foot-row">
+          <span id="me-line" class="foot-label"></span>
+          <button id="btn-logout" class="link danger">đăng xuất</button>
+        </div>
+      </footer>
+    </section>
+
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
