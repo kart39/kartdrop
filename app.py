@@ -20,7 +20,9 @@ import mimetypes
 import os
 import platform
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import webbrowser
 from pathlib import Path
@@ -476,6 +478,65 @@ async def authorized_client() -> TelegramClient | None:
 # API: files in Saved Messages
 # --------------------------------------------------------------------------
 
+URL_RE = re.compile(r"^https?://[^\s<>\"]+$", re.IGNORECASE)
+MAX_URL = 2048
+MAX_COPY_IMAGE = 50 * 1024 * 1024      # biggest image we will put on the clipboard
+MEDIA = (types.MessageMediaDocument, types.MessageMediaPhoto)
+
+
+def normalize_url(raw: str) -> str | None:
+    """A clean http(s) URL, or None if `raw` isn't just one link."""
+    u = (raw or "").strip()
+    if u.lower().startswith("www."):
+        u = "https://" + u
+    if len(u) > MAX_URL or not URL_RE.match(u):
+        return None
+    try:
+        return u if urlsplit(u).netloc else None
+    except ValueError:
+        return None
+
+
+def is_image(msg) -> bool:
+    return isinstance(msg.media, types.MessageMediaPhoto) or \
+        (msg.file.mime_type or "").startswith("image/")
+
+
+def describe(msg) -> dict | None:
+    """One Saved Messages entry as the list shows it: a link, an image or a
+    file. Anything else (plain notes, polls...) is not shown.
+
+    A link that Telegram gave a preview card also carries a photo, so only
+    real photo/document media counts as a file."""
+    date = msg.date.isoformat() if msg.date else None
+    if not isinstance(msg.media, MEDIA):
+        url = (msg.raw_text or "").strip()
+        if normalize_url(url) == url:
+            return {"id": msg.id, "kind": "link", "name": url, "url": url,
+                    "size": 0, "date": date}
+        return None
+    if not msg.file:
+        return None
+    return {"id": msg.id, "kind": "image" if is_image(msg) else "file",
+            "name": guess_name(msg), "size": msg.file.size or 0, "date": date}
+
+
+def sniff_image(b: bytes) -> str | None:
+    if b[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if b[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if b[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if b[:4] == b"RIFF" and b[8:12] == b"WEBP":
+        return "image/webp"
+    if b[:2] == b"BM":
+        return "image/bmp"
+    if b[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1"):
+        return "image/heic"
+    return None
+
+
 async def api_files(req):
     client = await authorized_client()
     if client is None:
@@ -483,15 +544,176 @@ async def api_files(req):
     limit = max(1, min(int(req.query.get("limit", 60)), 200))
     items = []
     async for msg in client.iter_messages(SAVED, limit=300):
-        if not msg.file:
-            continue
-        items.append({"id": msg.id, "name": guess_name(msg),
-                      "size": msg.file.size or 0,
-                      "date": msg.date.isoformat() if msg.date else None,
-                      "is_photo": bool(msg.photo)})
-        if len(items) >= limit:
-            break
+        item = describe(msg)
+        if item:
+            items.append(item)
+            if len(items) >= limit:
+                break
     return reply({"files": items})
+
+
+async def api_send_link(req):
+    """Paste a link on one computer -> it shows up in the other one's list."""
+    client = await authorized_client()
+    if client is None:
+        return err("unauthorized", 401)
+    raw = (await req.json()).get("urls")
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 20:
+        return err("Không có link nào để gửi.")
+    urls = [normalize_url(str(x)) for x in raw]
+    if None in urls:
+        return err("Chỉ gửi được link bắt đầu bằng http:// hoặc https://.")
+    ids = []
+    for u in urls:
+        # parse_mode=None: send the characters exactly as pasted (Telegram's
+        # default markdown would eat things like __ or ` inside a URL).
+        m = await client.send_message(SAVED, u, parse_mode=None, link_preview=False)
+        ids.append(m.id)
+    return reply({"ok": True, "ids": ids})
+
+
+async def _image_message(client, req):
+    try:
+        if req.method == "GET":
+            mid = int(req.query.get("id"))
+        else:
+            mid = int((await req.json()).get("id"))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+    msg = await saved_message(client, mid)
+    item = describe(msg) if msg is not None else None
+    return msg if item and item["kind"] == "image" else None
+
+
+async def api_thumb(req):
+    """Small JPEG preview (Telegram's own 320px thumbnail) for the list."""
+    client = await authorized_client()
+    if client is None:
+        return err("unauthorized", 401)
+    msg = await _image_message(client, req)
+    if msg is None:
+        return err("not found", 404)
+    data = None
+    # Only *thumbnails* are requested here: thumb=None would download the
+    # whole file. -1 = the biggest thumbnail, used if "m" doesn't exist.
+    for size in ("m", -1):
+        try:
+            data = await client.download_media(msg, file=bytes, thumb=size)
+        except Exception:
+            data = None
+        if data:
+            break
+    if not data:
+        return err("no thumbnail", 404)
+    return 200, bytes(data), sniff_image(bytes(data)) or "image/jpeg"
+
+
+async def fetch_image(client, msg) -> tuple[bytes, str]:
+    """The ORIGINAL bytes of an image message, plus its real type."""
+    if (msg.file.size or 0) > MAX_COPY_IMAGE:
+        raise ValueError("Ảnh quá lớn để copy (tối đa 50 MB). Hãy dùng nút tải về.")
+    data = None
+    if msg.document is not None and (msg.file.size or 0) > 2 * 1024 * 1024:
+        fd, tmp = tempfile.mkstemp(prefix="kd_", suffix=".img")
+        os.close(fd)
+        try:
+            await transfer.download_document(client, msg.document, tmp)
+            data = Path(tmp).read_bytes()
+        except Exception:
+            data = None
+        finally:
+            for f in (tmp, tmp + ".part"):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+    if data is None:
+        data = await client.download_media(msg, file=bytes)
+    mime = sniff_image(data or b"")
+    if mime is None:
+        raise ValueError("Định dạng ảnh này chưa hỗ trợ copy. Hãy dùng nút tải về.")
+    return bytes(data), mime
+
+
+async def api_image(req):
+    """Full-quality image bytes, exactly as stored (for the copy button)."""
+    client = await authorized_client()
+    if client is None:
+        return err("unauthorized", 401)
+    msg = await _image_message(client, req)
+    if msg is None:
+        return err("not found", 404)
+    try:
+        data, mime = await fetch_image(client, msg)
+    except ValueError as e:
+        return err(str(e), 413)
+    return 200, data, mime
+
+
+_IMG_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif",
+            "image/webp": ".webp", "image/bmp": ".bmp", "image/heic": ".heic"}
+
+
+def native_copy_image(path: str, mime: str) -> None:
+    """Put an image file on the OS clipboard (fallback when the web view
+    refuses to). Pixels are never re-sampled: Windows keeps the PNG with its
+    transparency, macOS gets the PNG bytes (other formats are converted
+    losslessly with the built-in `sips`)."""
+    if sys.platform == "win32":
+        ps = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
+              "$i=[System.Drawing.Image]::FromFile($env:KD_IMG);"
+              "$m=New-Object System.IO.MemoryStream;"
+              "$i.Save($m,[System.Drawing.Imaging.ImageFormat]::Png);"
+              "$d=New-Object System.Windows.Forms.DataObject;"
+              "$d.SetData('PNG',$m);$d.SetImage($i);"
+              "[System.Windows.Forms.Clipboard]::SetDataObject($d,$true);$i.Dispose()")
+        subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps],
+                       env={**os.environ, "KD_IMG": path}, check=True,
+                       capture_output=True, timeout=30,
+                       creationflags=0x08000000)       # no console window
+    elif sys.platform == "darwin":
+        if mime != "image/png":
+            out = path + ".png"
+            subprocess.run(["sips", "-s", "format", "png", path, "--out", out],
+                           check=True, capture_output=True, timeout=30)
+            path = out
+        script = ('set the clipboard to (read (POSIX file "%s") as '
+                  '«class PNGf»)' % path)
+        subprocess.run(["osascript", "-e", script], check=True,
+                       capture_output=True, timeout=30)
+    else:
+        raise RuntimeError("Chưa hỗ trợ copy ảnh trên hệ điều hành này.")
+
+
+async def api_copy_image(req):
+    client = await authorized_client()
+    if client is None:
+        return err("unauthorized", 401)
+    msg = await _image_message(client, req)
+    if msg is None:
+        return err("not found", 404)
+    try:
+        data, mime = await fetch_image(client, msg)
+    except ValueError as e:
+        return err(str(e), 413)
+    tmpdir = tempfile.mkdtemp(prefix="kd_")
+    path = os.path.join(tmpdir, "image" + _IMG_EXT.get(mime, ".img"))
+    try:
+        Path(path).write_bytes(data)
+        await asyncio.to_thread(native_copy_image, path, mime)
+    except Exception as e:
+        return err(f"Không copy được ảnh: {e}", 500)
+    finally:
+        for f in Path(tmpdir).glob("*"):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        try:
+            os.rmdir(tmpdir)
+        except OSError:
+            pass
+    return reply({"ok": True})
 
 
 async def api_upload(req):
@@ -754,6 +976,10 @@ ROUTES = {
     ("POST", "/api/login/password"): api_password,
     ("POST", "/api/logout"): api_logout,
     ("GET", "/api/files"): api_files,
+    ("POST", "/api/send_link"): api_send_link,
+    ("GET", "/api/thumb"): api_thumb,
+    ("GET", "/api/image"): api_image,
+    ("POST", "/api/copy_image"): api_copy_image,
     ("POST", "/api/upload"): api_upload,
     ("POST", "/api/download"): api_download,
     ("POST", "/api/delete"): api_delete,

@@ -3,6 +3,8 @@ const $ = (s) => document.querySelector(s);
 
 const svg = (d) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICONS = {
+  copy: svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>'),
+  link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
   file: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
   image: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 9"/>'),
   download: svg('<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/>'),
@@ -298,6 +300,38 @@ function pumpUploads() {
 }
 
 // ---- files list ---------------------------------------------------------
+// Small previews for images. One request per image, at most 3 at a time,
+// remembered so the 9-second refresh never re-downloads them.
+const thumbCache = new Map();           // id -> Promise<blob URL or "">
+const thumbWaiting = [];
+let thumbActive = 0;
+function thumbUrl(id) {
+  if (thumbCache.has(id)) return thumbCache.get(id);
+  const p = new Promise((resolve) => { thumbWaiting.push({ id, resolve }); pumpThumbs(); });
+  thumbCache.set(id, p);
+  return p;
+}
+function pumpThumbs() {
+  while (thumbActive < 3 && thumbWaiting.length) {
+    const { id, resolve } = thumbWaiting.shift();
+    thumbActive++;
+    fetch("/api/thumb?id=" + id, { headers: { "x-kartdrop": "1" } })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((b) => {
+        const url = b ? URL.createObjectURL(b) : "";
+        if (!url) setTimeout(() => thumbCache.delete(id), 60000);   // retry later
+        resolve(url);
+      }, () => { setTimeout(() => thumbCache.delete(id), 60000); resolve(""); })
+      .finally(() => { thumbActive--; pumpThumbs(); });
+  }
+}
+
+function linkHost(u) {
+  try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return "link"; }
+}
+const actionBtn = (cls, title, icon) =>
+  `<button class="icon-btn ${cls}" title="${title}" aria-label="${title}">${icon}</button>`;
+
 async function loadFiles() {
   let data;
   try { data = await api("/api/files?limit=60"); }
@@ -305,28 +339,126 @@ async function loadFiles() {
   const box = $("#files");
   box.innerHTML = "";
   if (!data.files || !data.files.length) {
-    box.innerHTML = '<div class="empty">Chưa có file nào. Thả một file lên trên để bắt đầu.</div>';
+    box.innerHTML = '<div class="empty">Chưa có gì. Thả file, dán ảnh hoặc dán link để bắt đầu.</div>';
     return;
   }
   for (const f of data.files) {
     const row = document.createElement("div");
     row.className = "file-row";
-    const isImg = f.is_photo || /\.(png|jpe?g|gif|webp|heic|bmp|svg)$/i.test(f.name);
-    const icon = isImg ? ICONS.image : ICONS.file;
+    let icon = ICONS.file;
+    let sub = fmtBytes(f.size) + " · " + fmtDate(f.date);
+    let actions = actionBtn("dl", "Tải về", ICONS.download);
+    if (f.kind === "link") {
+      icon = ICONS.link;
+      sub = linkHost(f.url) + " · " + fmtDate(f.date);
+      actions = actionBtn("copy", "Copy link", ICONS.copy);
+    } else if (f.kind === "image") {
+      icon = ICONS.image;
+      actions = actionBtn("copy", "Copy ảnh (giữ nguyên chất lượng)", ICONS.copy) + actions;
+    }
+    actions += actionBtn("del", "Xoá", ICONS.trash);
     row.innerHTML = `
       <div class="file-ic">${icon}</div>
       <div class="file-info">
         <div class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
-        <div class="file-sub">${fmtBytes(f.size)} · ${fmtDate(f.date)}</div>
+        <div class="file-sub">${escapeHtml(sub)}</div>
       </div>
-      <div class="file-actions">
-        <button class="icon-btn dl" title="Tải về" aria-label="Tải về">${ICONS.download}</button>
-        <button class="icon-btn del" title="Xoá" aria-label="Xoá">${ICONS.trash}</button>
-      </div>`;
-    row.querySelector(".dl").addEventListener("click", () => downloadFile(f));
+      <div class="file-actions">${actions}</div>`;
+    const dl = row.querySelector(".dl");
+    if (dl) dl.addEventListener("click", () => downloadFile(f));
+    const cp = row.querySelector(".copy");
+    if (cp) cp.addEventListener("click", () => (f.kind === "link" ? copyLink(f) : copyImage(f, cp)));
     row.querySelector(".del").addEventListener("click", () => deleteFile(f, row));
+    if (f.kind === "image") {
+      const ic = row.querySelector(".file-ic");
+      thumbUrl(f.id).then((url) => {
+        if (url && ic.isConnected) ic.innerHTML = `<img alt="" src="${url}">`;
+      });
+    }
     box.appendChild(row);
   }
+}
+
+// ---- copy -----------------------------------------------------------------
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return; } catch (e) { /* fall through */ }
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.style.cssText = "position:fixed;opacity:0";
+  document.body.appendChild(ta); ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  if (!ok) throw new Error("copy failed");
+}
+
+async function copyLink(f) {
+  try { await copyText(f.url); toast("Đã copy link ✓"); }
+  catch (e) { toast("Không copy được link", true); }
+}
+
+// The clipboard only takes PNG. A PNG goes through byte-for-byte; any other
+// format is decoded at its full size and re-saved as lossless PNG, so the
+// pixels stay identical.
+async function toPngBlob(blob) {
+  if (blob.type === "image/png") return blob;
+  const bmp = await createImageBitmap(blob);
+  try {
+    const c = new OffscreenCanvas(bmp.width, bmp.height);
+    c.getContext("2d").drawImage(bmp, 0, 0);
+    return await c.convertToBlob({ type: "image/png" });
+  } finally { bmp.close(); }
+}
+
+async function copyImage(f, btn) {
+  btn.disabled = true;
+  toast("Đang lấy ảnh gốc…");
+  let serverError = null;
+  try {
+    const blobPromise = (async () => {
+      const r = await fetch("/api/image?id=" + f.id, { headers: { "x-kartdrop": "1" } });
+      if (!r.ok) {
+        let msg = "Lỗi " + r.status;
+        try { msg = (await r.json()).error || msg; } catch (e) { /* keep default */ }
+        serverError = msg;
+        throw new Error(msg);
+      }
+      return toPngBlob(await r.blob());
+    })();
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blobPromise })]);
+    toast("Đã copy ảnh ✓ (giữ nguyên chất lượng)");
+  } catch (e) {
+    if (serverError) { toast(serverError, true); }
+    else {
+      // The web view refused: let the app put the image on the clipboard itself.
+      try {
+        await api("/api/copy_image", { method: "POST", body: { id: f.id } });
+        toast("Đã copy ảnh ✓ (giữ nguyên chất lượng)");
+      } catch (e2) { toast(e2.message, true); }
+    }
+  } finally { btn.disabled = false; }
+}
+
+// ---- links ----------------------------------------------------------------
+function parseLinks(text) {
+  const lines = String(text || "").split(/\r?\n/).map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+  if (!lines.length || lines.length > 20) return null;
+  const out = [];
+  for (let l of lines) {
+    if (/^www\./i.test(l)) l = "https://" + l;
+    if (l.length > 2048 || !/^https?:\/\/[^\s<>"]+$/i.test(l)) return null;
+    out.push(l);
+  }
+  return out;
+}
+
+async function sendLinks(text) {
+  const urls = parseLinks(text);
+  if (!urls) { toast("Chỉ dán được ảnh, file hoặc link (http/https)", true); return; }
+  try {
+    await api("/api/send_link", { method: "POST", body: { urls } });
+    toast(urls.length > 1 ? `Đã gửi ${urls.length} link ✓` : "Đã gửi link ✓");
+    loadFiles();
+  } catch (e) { toast("Gửi link lỗi: " + e.message, true); }
 }
 
 async function downloadFile(f) {
@@ -379,7 +511,10 @@ document.addEventListener("dragleave", () => {
 document.addEventListener("drop", (e) => {
   e.preventDefault(); dragDepth = 0; dz.classList.remove("drag");
   if ($("#view-main").classList.contains("hidden")) return;
-  if (e.dataTransfer && e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+  const dt = e.dataTransfer;
+  if (!dt) return;
+  if (dt.files.length) uploadFiles(dt.files);
+  else sendLinks(dt.getData("text/uri-list") || dt.getData("text/plain"));
 });
 
 // paste screenshots anywhere on the main view
@@ -396,14 +531,16 @@ document.addEventListener("paste", (e) => {
       // them a timestamped name so they don't all collide.
       if (!f.name || /^image\.(png|jpe?g|webp|gif)$/i.test(f.name)) {
         const ext = (f.type && f.type.split("/")[1]) || "png";
-        const ts = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 15);
+        const ts = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
         files.push(new File([f], `screenshot-${ts}.${ext}`, { type: f.type }));
       } else {
         files.push(f);
       }
     }
   }
-  if (files.length) { e.preventDefault(); uploadFiles(files); toast("Đang gửi ảnh dán…"); }
+  if (files.length) { e.preventDefault(); uploadFiles(files); toast("Đang gửi ảnh dán…"); return; }
+  const text = e.clipboardData.getData("text/plain");
+  if (text && text.trim()) { e.preventDefault(); sendLinks(text); }
 });
 
 // ---- footer actions -----------------------------------------------------

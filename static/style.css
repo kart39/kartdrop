@@ -175,6 +175,7 @@ kbd {
   padding: 10px 13px; box-shadow: var(--shadow);
 }
 .file-ic {
+  overflow: hidden;
   width: 38px; height: 38px; border-radius: 9px; flex: none;
   display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-strong); font-size: 17px;
 }
@@ -222,3 +223,5 @@ label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ac
 }
 .seg button:hover { color: var(--accent-strong); }
 .seg button[aria-checked="true"] { background: var(--accent); color: var(--accent-ink); }
+
+.file-ic img { width: 100%; height: 100%; object-fit: cover; display: block; }

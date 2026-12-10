@@ -13,6 +13,7 @@ Telegram chính là "thư mục chung".
 - **File lớn tới ~2 GB** (4 GB với Telegram Premium).
 - **Nhanh:** truyền song song tới 8 kết nối — đo thực tế **~18 MB/s gửi lên,
   ~19 MB/s tải về**, nhanh hơn ~8–10 lần cách gửi tuần tự thông thường.
+- **Dán link hoặc ảnh** vào app ở máy này → máy kia **copy lại ngay trong app**, ảnh giữ nguyên chất lượng.
 - **App desktop thật** cho Windows và macOS (cửa sổ riêng, không cần trình duyệt).
 - Kéo‑thả vào bất kỳ đâu trong cửa sổ, dán ảnh bằng Ctrl+V / ⌘V, chọn file.
 - Giao diện **Tự động / Sáng / Tối**, tuỳ chọn **tự mở khi bật máy**.
@@ -50,6 +51,15 @@ sách file.
 - **Nhận:** bấm nút tải về → file lưu vào `Downloads/kartdrop/files` (đổi được ở
   chân trang).
 - Thanh tiến trình hiện tốc độ MB/s.
+- **Gửi link:** dán (Ctrl+V / ⌘V) hoặc kéo thả một link (`http://`, `https://`, `www.`) vào cửa sổ. Dán nhiều dòng thì mỗi dòng là một link.
+- **Copy lại ở máy kia:** link và ảnh hiện trong danh sách; bấm nút **copy** để đưa link hoặc ảnh vào clipboard, rồi dán vào bất kỳ đâu. Ảnh có hình thu nhỏ để dễ chọn.
+
+### Chất lượng ảnh
+
+- Ảnh dán vào được gửi **nguyên bản** (dạng file, Telegram không nén).
+- Khi copy ra, app lấy **ảnh gốc** (không dùng bản thu nhỏ). Clipboard chỉ nhận PNG: ảnh PNG được đưa vào **giống hệt từng byte**; ảnh JPEG/WebP được lưu thành PNG **không nén mất dữ liệu**, cùng kích thước, điểm ảnh y hệt.
+- Cần đúng file gốc (đúng định dạng, đúng dung lượng) thì dùng nút **tải về**.
+- Ảnh gửi từ điện thoại bằng chế độ "ảnh" của Telegram đã bị Telegram nén sẵn; app không khôi phục được phần đã mất đó. Copy ảnh tối đa 50 MB.
 
 ## Build trên macOS
 
@@ -82,6 +92,7 @@ python app.py        # giao diện mở trong trình duyệt
 
 ## Phạm vi truy cập & bảo mật
 
+- App chỉ hiện trong danh sách: file, ảnh và tin nhắn **chỉ gồm một link**. Ghi chú và tin nhắn khác trong Saved Messages không được hiển thị.
 - Mọi lệnh gọi Telegram chỉ dùng một chat duy nhất: **Saved Messages**
   (`SAVED = "me"` trong `app.py`); không có chỗ nào nhận chat từ giao diện.
 - App tắt nhận cập nhật (`receive_updates=False`) nên Telegram không gửi tin
