@@ -3,6 +3,7 @@ const $ = (s) => document.querySelector(s);
 
 const svg = (d) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICONS = {
+  text: svg('<path d="M5 6h14M12 6v13M9 19h6"/>'),
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>'),
   link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
   file: svg('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),
@@ -339,7 +340,7 @@ async function loadFiles() {
   const box = $("#files");
   box.innerHTML = "";
   if (!data.files || !data.files.length) {
-    box.innerHTML = '<div class="empty">Chưa có gì. Thả file, dán ảnh hoặc dán link để bắt đầu.</div>';
+    box.innerHTML = '<div class="empty">Chưa có gì. Thả file, dán ảnh, link hoặc chữ để bắt đầu.</div>';
     return;
   }
   for (const f of data.files) {
@@ -352,6 +353,10 @@ async function loadFiles() {
       icon = ICONS.link;
       sub = linkHost(f.url) + " · " + fmtDate(f.date);
       actions = actionBtn("copy", "Copy link", ICONS.copy);
+    } else if (f.kind === "text") {
+      icon = ICONS.text;
+      sub = f.text.length + " ký tự · " + fmtDate(f.date);
+      actions = actionBtn("copy", "Copy chữ", ICONS.copy);
     } else if (f.kind === "image") {
       icon = ICONS.image;
       actions = actionBtn("copy", "Copy ảnh (giữ nguyên chất lượng)", ICONS.copy) + actions;
@@ -360,14 +365,14 @@ async function loadFiles() {
     row.innerHTML = `
       <div class="file-ic">${icon}</div>
       <div class="file-info">
-        <div class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
+        <div class="file-name${f.kind === "text" ? " clamp" : ""}" title="${escapeHtml((f.text || f.name).slice(0, 600))}">${escapeHtml(f.name)}</div>
         <div class="file-sub">${escapeHtml(sub)}</div>
       </div>
       <div class="file-actions">${actions}</div>`;
     const dl = row.querySelector(".dl");
     if (dl) dl.addEventListener("click", () => downloadFile(f));
     const cp = row.querySelector(".copy");
-    if (cp) cp.addEventListener("click", () => (f.kind === "link" ? copyLink(f) : copyImage(f, cp)));
+    if (cp) cp.addEventListener("click", () => (f.kind === "link" ? copyLink(f) : f.kind === "text" ? copyNote(f) : copyImage(f, cp)));
     row.querySelector(".del").addEventListener("click", () => deleteFile(f, row));
     if (f.kind === "image") {
       const ic = row.querySelector(".file-ic");
@@ -388,6 +393,11 @@ async function copyText(text) {
   const ok = document.execCommand("copy");
   ta.remove();
   if (!ok) throw new Error("copy failed");
+}
+
+async function copyNote(f) {
+  try { await copyText(f.text); toast("Đã copy chữ ✓"); }
+  catch (e) { toast("Không copy được chữ", true); }
 }
 
 async function copyLink(f) {
@@ -449,6 +459,28 @@ function parseLinks(text) {
     out.push(l);
   }
   return out;
+}
+
+const MAX_TEXT = 4096;
+async function sendText(text) {
+  text = text.trim();
+  if (!text) return;
+  if (text.length > MAX_TEXT) {
+    toast(`Đoạn chữ dài quá ${MAX_TEXT} ký tự (giới hạn của Telegram)`, true);
+    return;
+  }
+  try {
+    await api("/api/send_text", { method: "POST", body: { text } });
+    toast("Đã gửi chữ ✓");
+    loadFiles();
+  } catch (e) { toast("Gửi chữ lỗi: " + e.message, true); }
+}
+
+// Pasted/dropped text: links (one per line) are sent as links, anything
+// else is sent as a piece of text.
+function sendPasted(text) {
+  if (parseLinks(text)) sendLinks(text);
+  else sendText(String(text || ""));
 }
 
 async function sendLinks(text) {
@@ -514,7 +546,7 @@ document.addEventListener("drop", (e) => {
   const dt = e.dataTransfer;
   if (!dt) return;
   if (dt.files.length) uploadFiles(dt.files);
-  else sendLinks(dt.getData("text/uri-list") || dt.getData("text/plain"));
+  else sendPasted(dt.getData("text/uri-list") || dt.getData("text/plain"));
 });
 
 // paste screenshots anywhere on the main view
@@ -540,7 +572,7 @@ document.addEventListener("paste", (e) => {
   }
   if (files.length) { e.preventDefault(); uploadFiles(files); toast("Đang gửi ảnh dán…"); return; }
   const text = e.clipboardData.getData("text/plain");
-  if (text && text.trim()) { e.preventDefault(); sendLinks(text); }
+  if (text && text.trim()) { e.preventDefault(); sendPasted(text); }
 });
 
 // ---- footer actions -----------------------------------------------------

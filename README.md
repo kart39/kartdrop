@@ -13,7 +13,7 @@ Telegram chính là "thư mục chung".
 - **File lớn tới ~2 GB** (4 GB với Telegram Premium).
 - **Nhanh:** truyền song song tới 8 kết nối — đo thực tế **~18 MB/s gửi lên,
   ~19 MB/s tải về**, nhanh hơn ~8–10 lần cách gửi tuần tự thông thường.
-- **Dán link hoặc ảnh** vào app ở máy này → máy kia **copy lại ngay trong app**, ảnh giữ nguyên chất lượng.
+- **Dán link, chữ hoặc ảnh** vào app ở máy này → máy kia **copy lại ngay trong app**, ảnh giữ nguyên chất lượng, chữ giữ nguyên từng ký tự.
 - **App desktop thật** cho Windows và macOS (cửa sổ riêng, không cần trình duyệt).
 - Kéo‑thả vào bất kỳ đâu trong cửa sổ, dán ảnh bằng Ctrl+V / ⌘V, chọn file.
 - Giao diện **Tự động / Sáng / Tối**, tuỳ chọn **tự mở khi bật máy**.
@@ -52,7 +52,8 @@ sách file.
   chân trang).
 - Thanh tiến trình hiện tốc độ MB/s.
 - **Gửi link:** dán (Ctrl+V / ⌘V) hoặc kéo thả một link (`http://`, `https://`, `www.`) vào cửa sổ. Dán nhiều dòng thì mỗi dòng là một link.
-- **Copy lại ở máy kia:** link và ảnh hiện trong danh sách; bấm nút **copy** để đưa link hoặc ảnh vào clipboard, rồi dán vào bất kỳ đâu. Ảnh có hình thu nhỏ để dễ chọn.
+- **Gửi chữ:** dán một đoạn chữ bất kỳ (nhiều dòng, có tiếng Việt, emoji, code đều được) vào cửa sổ; tối đa 4096 ký tự một lần (giới hạn của Telegram). Chữ gửi nguyên văn, không bị Telegram đổi định dạng.
+- **Copy lại ở máy kia:** link, chữ và ảnh hiện trong danh sách; bấm nút **copy** để đưa link hoặc ảnh vào clipboard, rồi dán vào bất kỳ đâu. Ảnh có hình thu nhỏ để dễ chọn.
 
 ### Chất lượng ảnh
 
@@ -92,7 +93,7 @@ python app.py        # giao diện mở trong trình duyệt
 
 ## Phạm vi truy cập & bảo mật
 
-- App chỉ hiện trong danh sách: file, ảnh và tin nhắn **chỉ gồm một link**. Ghi chú và tin nhắn khác trong Saved Messages không được hiển thị.
+- App hiện trong danh sách: file, ảnh, link và **các tin nhắn chữ trong Saved Messages** (kể cả ghi chú bạn tự lưu từ điện thoại). Các loại khác như bình chọn, vị trí không hiển thị.
 - Mọi lệnh gọi Telegram chỉ dùng một chat duy nhất: **Saved Messages**
   (`SAVED = "me"` trong `app.py`); không có chỗ nào nhận chat từ giao diện.
 - App tắt nhận cập nhật (`receive_updates=False`) nên Telegram không gửi tin

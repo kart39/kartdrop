@@ -480,6 +480,7 @@ async def authorized_client() -> TelegramClient | None:
 
 URL_RE = re.compile(r"^https?://[^\s<>\"]+$", re.IGNORECASE)
 MAX_URL = 2048
+MAX_TEXT = 4096                         # Telegram's limit for one message
 MAX_COPY_IMAGE = 50 * 1024 * 1024      # biggest image we will put on the clipboard
 MEDIA = (types.MessageMediaDocument, types.MessageMediaPhoto)
 
@@ -503,18 +504,21 @@ def is_image(msg) -> bool:
 
 
 def describe(msg) -> dict | None:
-    """One Saved Messages entry as the list shows it: a link, an image or a
-    file. Anything else (plain notes, polls...) is not shown.
+    """One Saved Messages entry as the list shows it: a link, a piece of
+    text, an image or a file. Anything else (polls, locations...) is not shown.
 
     A link that Telegram gave a preview card also carries a photo, so only
     real photo/document media counts as a file."""
     date = msg.date.isoformat() if msg.date else None
     if not isinstance(msg.media, MEDIA):
-        url = (msg.raw_text or "").strip()
-        if normalize_url(url) == url:
-            return {"id": msg.id, "kind": "link", "name": url, "url": url,
+        text = (msg.raw_text or "").strip()
+        if not text:
+            return None
+        if normalize_url(text) == text:
+            return {"id": msg.id, "kind": "link", "name": text, "url": text,
                     "size": 0, "date": date}
-        return None
+        return {"id": msg.id, "kind": "text", "name": " ".join(text.split())[:200],
+                "text": text[:MAX_TEXT], "size": 0, "date": date}
     if not msg.file:
         return None
     return {"id": msg.id, "kind": "image" if is_image(msg) else "file",
@@ -570,6 +574,26 @@ async def api_send_link(req):
         m = await client.send_message(SAVED, u, parse_mode=None, link_preview=False)
         ids.append(m.id)
     return reply({"ok": True, "ids": ids})
+
+
+def utf16_len(s: str) -> int:
+    """Telegram counts message length in UTF-16 units (an emoji is 2)."""
+    return len(s.encode("utf-16-le")) // 2
+
+
+async def api_send_text(req):
+    """Paste text on one computer -> copy it from the other one's list."""
+    client = await authorized_client()
+    if client is None:
+        return err("unauthorized", 401)
+    text = (await req.json()).get("text")
+    text = text.strip() if isinstance(text, str) else ""
+    if not text:
+        return err("Không có chữ để gửi.")
+    if utf16_len(text) > MAX_TEXT:
+        return err(f"Đoạn chữ dài quá {MAX_TEXT} ký tự (giới hạn của Telegram).", 413)
+    m = await client.send_message(SAVED, text, parse_mode=None, link_preview=False)
+    return reply({"ok": True, "id": m.id})
 
 
 async def _image_message(client, req):
@@ -977,6 +1001,7 @@ ROUTES = {
     ("POST", "/api/logout"): api_logout,
     ("GET", "/api/files"): api_files,
     ("POST", "/api/send_link"): api_send_link,
+    ("POST", "/api/send_text"): api_send_text,
     ("GET", "/api/thumb"): api_thumb,
     ("GET", "/api/image"): api_image,
     ("POST", "/api/copy_image"): api_copy_image,
